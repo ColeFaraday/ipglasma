@@ -16,6 +16,14 @@ The main categories for changes in this file are:
 * `Fixed` for any bug fixes;
 * `Removed` for now removed features.
 
+## Unreleased
+
+### Input / Output
+* Write `crossSection.json`, the inelastic cross section estimated from all pairs of nuclei and impact parameter drawn (trials), and `crossSectionTrials<rank>.dat`, with one line per trial (optional switch `writeCrossSectionTrials`, default `1`), in every run that samples collisions of nuclei.
+
+### Added
+* Add `crossSectionMode` (optional, default `0`): `1` samples `crossSectionTrials` collisions to compute the inelastic cross section, without Wilson lines, evolution or events.
+
 ## 2.0.0 (2026-12-22)
 
 The changes since b36b2a9, the last commit on the default branch (`main`, formerly `master`) before this release; see the 1.x section below. Input parameters are given by their new names; the first entries list the renames.

@@ -75,8 +75,15 @@ class PrettyOstream {
     void flush(std::string type);
 
     /**
+     * Turns the info-level messages of all instances on (the default) or
+     * off, for loops whose messages would flood the log.
+     * \param[in] on Whether info() prints.
+     */
+    static void showInfo(bool on);
+
+    /**
      * Prints an info-level message (uncolored) with a memory-usage
-     * prefix.
+     * prefix, unless they are turned off (showInfo()).
      * \param[in] message Message to print.
      */
     void info(std::string message);

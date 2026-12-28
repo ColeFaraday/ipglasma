@@ -351,6 +351,15 @@ bool wsDeformParamsSet(const Parameters &p) {
 bool nucleiCollide(const Parameters &p) { return p.collision.useNucleus; }
 
 /**
+ * Condition for the number of trials.
+ * \param[in] p The parameters read so far.
+ * \return Whether `crossSectionMode` is 1.
+ */
+bool crossSectionOnly(const Parameters &p) {
+    return p.collision.crossSectionMode;
+}
+
+/**
  * Condition for sampling the nucleon positions of both nuclei, which reading
  * the Wilson lines from file skips.
  * \param[in] p The parameters read so far.
@@ -714,6 +723,17 @@ const std::vector<ParameterSpec> &parameterTable() {
             "gaussianWounding", &P::collision,
             &CollisionParameters::gaussianWounding)
             .onlyIf(nucleiCollide),
+        // its combination with other parameters is checked in
+        // Parameters::combinationErrors()
+        param(
+            "crossSectionMode", &P::collision,
+            &CollisionParameters::crossSectionMode)
+            .optional("0"),
+        param(
+            "crossSectionTrials", &P::collision,
+            &CollisionParameters::crossSectionTrials)
+            .onlyIf(crossSectionOnly)
+            .check(positive<int>()),
 
         // nucleon positions
         param(
@@ -988,6 +1008,10 @@ const std::vector<ParameterSpec> &parameterTable() {
         param("writeNpartList", &P::output, &OutputParameters::writeNpartList)
             .optional("1"),
         param("writeNcollList", &P::output, &OutputParameters::writeNcollList)
+            .optional("1"),
+        param(
+            "writeCrossSectionTrials", &P::output,
+            &OutputParameters::writeCrossSectionTrials)
             .optional("1"),
         param(
             "writeNgluonEstimators", &P::output,

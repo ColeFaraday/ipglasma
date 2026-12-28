@@ -110,6 +110,13 @@ struct CollisionParameters {
     /// of GLISSANDO \cite Broniowski:2007nz (`1`), see
     /// CollisionGeometry::computeNcollList().
     bool gaussianWounding = false;
+    /// Whether to only sample \c crossSectionTrials collisions for the
+    /// inelastic cross section (Init::sampleTrials()), without events: no
+    /// Wilson lines, evolution or per-event output files.
+    bool crossSectionMode = false;
+    /// Number of trials, i.e. of pairs of nuclei and impact parameter, that
+    /// \c crossSectionMode draws on all MPI ranks together.
+    int crossSectionTrials = 0;
 };
 
 /// Nucleon positions: configuration files, polarization and the nuclear
@@ -413,6 +420,9 @@ struct OutputParameters {
     bool writeNpartList = true;
     /// Whether to write the binary-collision list `NcollList<id>.dat`.
     bool writeNcollList = true;
+    /// Whether to write every sampled trial to
+    /// `crossSectionTrials<rank>.dat` (CrossSectionLog).
+    bool writeCrossSectionTrials = true;
     /// Whether to write the gluon-number estimators
     /// `NgluonEstimators<id>.dat`.
     bool writeNgluonEstimators = true;
@@ -547,6 +557,15 @@ struct EventState {
     double phiRP = 0.;
     /// Number of participants.
     int Npart = 0;
+    /// Number of binary nucleon-nucleon collisions.
+    int Ncoll = 0;
+    /// Whether two nucleons collided where the lattice of the event or that
+    /// of one of the nuclei ends, so that their overlap is missing
+    /// (CollisionGeometry::computeNcollList()).
+    bool collisionOffLattice = false;
+    /// \f$Q_{s,\min}^2 S_T\f$ summed over the whole lattice
+    /// [dimensionless], the quantity \c minimumQs2ST cuts on.
+    double Qs2minST = 0.;
     /// Convolution of two nuclear thickness functions,
     /// \f$T_{pp}(b_T) = \sum \Delta^2x_T\, T_p(x_T) T_p(x_T-b_T)\f$,
     /// used to weight different impact parameters.

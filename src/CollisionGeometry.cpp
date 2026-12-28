@@ -117,6 +117,7 @@ void CollisionGeometry::computeLatticeQuantities(
     const int count = sums.count;
     const double Tpp = sums.Tpp;
     const double averageQs2min2 = sums.Qs2minFullLattice;
+    param->event.Qs2minST = averageQs2min2 * a * a / hbarc / hbarc;
 
     if (count == 0) {
         param->event.averageQs = 0.;
@@ -124,9 +125,11 @@ void CollisionGeometry::computeLatticeQuantities(
         param->event.averageQsmin = 0.;
         param->event.Tpp = Tpp;
         param->event.success = 0;
-        messager_.warning(
-            "[CollisionGeometry::computeQuantities]: Rejected event -- "
-            "no overlap region (count=0).");
+        if (!param->collision.crossSectionMode) {
+            messager_.warning(
+                "[CollisionGeometry::computeQuantities]: Rejected event -- "
+                "no overlap region (count=0).");
+        }
         return;
     }
 
@@ -159,12 +162,14 @@ void CollisionGeometry::computeLatticeQuantities(
         && averageQs2min2 * a * a / hbarc / hbarc
                > param->colorCharge.minimumQs2ST) {
         param->event.success = 1;
-        writeUsedParametersFile(param, phiRP, Npart, Ncoll);
+        if (!param->collision.crossSectionMode) {
+            writeUsedParametersFile(param, phiRP, Npart, Ncoll);
+        }
     } else {
         param->event.success = 0;
     }
-    if (averageQs2min2 * a * a / hbarc / hbarc
-        < param->colorCharge.minimumQs2ST) {
+    if (averageQs2min2 * a * a / hbarc / hbarc < param->colorCharge.minimumQs2ST
+        && !param->collision.crossSectionMode) {
         messager_ << "[CollisionGeometry::computeQuantities]: Rejected "
                      "event -- Qsmin^2 S_T="
                   << averageQs2min2 * a * a / hbarc / hbarc
@@ -175,7 +180,8 @@ void CollisionGeometry::computeLatticeQuantities(
         messager_.flush("warning");
     }
 
-    if (param->output.writeNgluonEstimators) {
+    if (param->output.writeNgluonEstimators
+        && !param->collision.crossSectionMode) {
         writeNgluonEstimatorsFile(
             param, a, averageQs2, averageQs2Avg, averageQs2min2, count);
     }
@@ -191,6 +197,7 @@ void CollisionGeometry::computeLatticeQuantities(
 WoundedNucleons CollisionGeometry::determineNpartAndNcoll(
     Parameters *param, Random *random) {
     WoundedNucleons wounded;
+    param->event.collisionOffLattice = false;
     const double d2 = param->collision.sigmaNN * mbToFm2 / M_PI;  // in fm^2
     const double b = param->event.b;
     const double phiRP = param->event.phiRP;
@@ -204,7 +211,8 @@ WoundedNucleons CollisionGeometry::determineNpartAndNcoll(
 
         const double a = param->lattice.L / param->lattice.size;
         const NucleusShifts shifts = latticeShifts(b, phiRP, a);
-        if (param->output.writeNpartList) {
+        if (param->output.writeNpartList
+            && !param->collision.crossSectionMode) {
             stringstream strNpart_name;
             strNpart_name << "NpartList" << param->event.eventId << ".dat";
             ofstream foutNpart(strNpart_name.str().c_str(), std::ios::out);
@@ -243,6 +251,7 @@ WoundedNucleons CollisionGeometry::determineNpartAndNcoll(
         }
 
         param->event.Npart = wounded.Npart;
+        param->event.Ncoll = wounded.Ncoll;
 
         if (param->collision.useFixedNpart != 0
             && wounded.Npart != param->collision.useFixedNpart) {
@@ -254,6 +263,8 @@ WoundedNucleons CollisionGeometry::determineNpartAndNcoll(
                       << param->collision.useFixedNpart << "; resampling.";
             messager_.flush("info");
             param->event.success = 0;
+            // rejected for its Npart, not by the lattice
+            param->event.collisionOffLattice = false;
             wounded.accepted = false;
             return wounded;
         }
@@ -262,6 +273,7 @@ WoundedNucleons CollisionGeometry::determineNpartAndNcoll(
         wounded.Npart = 2;
         wounded.Ncoll = 2;
         param->event.Npart = wounded.Npart;
+        param->event.Ncoll = wounded.Ncoll;
     }
     return wounded;
 }
@@ -270,7 +282,7 @@ int CollisionGeometry::computeNcollList(
     Parameters *param, Random *random, double d2, double b, double phiRP) {
     int Ncoll = 0;
     ofstream foutNcoll;
-    if (param->output.writeNcollList) {
+    if (param->output.writeNcollList && !param->collision.crossSectionMode) {
         stringstream strNcoll_name;
         strNcoll_name << "NcollList" << param->event.eventId << ".dat";
         foutNcoll.open(strNcoll_name.str().c_str(), std::ios::out);
@@ -289,6 +301,12 @@ int CollisionGeometry::computeNcollList(
     const double G = 0.92;
     const double a = param->lattice.L / param->lattice.size;
     const NucleusShifts shifts = latticeShifts(b, phiRP, a);
+    // the cells are at -L/2, ..., L/2 - a
+    const double L = param->lattice.L;
+    auto onLattice = [L, a](double x, double y) {
+        return x >= -L / 2. && x <= L / 2. - a && y >= -L / 2.
+               && y <= L / 2. - a;
+    };
     for (int i = 0; i < A1; i++) {
         const double xA = nucleusA_.at(i).x + a * shifts.xA;
         const double yA = nucleusA_.at(i).y + a * shifts.yA;
@@ -314,6 +332,16 @@ int CollisionGeometry::computeNcollList(
                               << endl;
                 }
                 Ncoll++;
+                // The nuclei overlap around the middle of the pair. Their
+                // charges are set on the lattice before they are shifted, so
+                // this has to be on it with and without either shift.
+                const double x = (xA + xB) / 2.;
+                const double y = (yA + yB) / 2.;
+                if (!onLattice(x, y)
+                    || !onLattice(x - a * shifts.xA, y - a * shifts.yA)
+                    || !onLattice(x - a * shifts.xB, y - a * shifts.yB)) {
+                    param->event.collisionOffLattice = true;
+                }
                 nucleusB_.at(j).collided = 1;
                 nucleusA_.at(i).collided = 1;
             }

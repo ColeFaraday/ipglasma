@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "CrossSection.h"
 #include "Glauber.h"
 #include "NucleusSampler.h"
 #include "PhysConst.h"
@@ -78,6 +79,16 @@ std::vector<std::string> Parameters::combinationErrors() const {
                 << wilsonLines.readInitialWilsonLines
                 << "): the event comes from the files";
         fail(message);
+    }
+
+    if (collision.crossSectionMode) {
+        const std::string problem = crossSectionSetupProblem(*this);
+        if (!problem.empty()) {
+            std::ostringstream message;
+            message << "crossSectionMode 1 cannot give a cross section with "
+                    << problem;
+            fail(message);
+        }
     }
 
     // a fluctuating hot-spot width is 0.09 plus a log-normal number with

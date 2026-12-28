@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "CollisionGeometry.h"
+#include "CrossSection.h"
 #include "FFT.h"
 #include "Glauber.h"
 #include "Lattice.h"
@@ -86,6 +87,20 @@ class Init {
     /// Reusable identity matrix.
     Matrix one_;
 
+    /// Where the trials are recorded, or null; not owned.
+    CrossSectionLog *crossSectionLog_ = nullptr;
+
+    /// What became of a trial (sampleTrial()).
+    enum class TrialResult {
+        /// Rejected by the nucleon positions: \f$N_{\text{part}} < 2\f$, or
+        /// not the requested `useFixedNpart`.
+        NoWoundedNucleons,
+        /// Rejected by the lattice criteria.
+        RejectedOnLattice,
+        /// Accepted.
+        Accepted
+    };
+
   public:
     /**
      * Constructs an Init for a lattice of the given dimensions.
@@ -93,6 +108,13 @@ class Init {
      * dimensions, forwarded to the owned FFT instance.
      */
     explicit Init(const int nn[]) : fft_(nn), one_(1.) {};
+
+    /**
+     * Makes sampleCollision() and sampleTrials() record every trial.
+     * \param[in] log The log, which must outlive this Init; null (the
+     * default) records nothing.
+     */
+    void setCrossSectionLog(CrossSectionLog *log) { crossSectionLog_ = log; }
 
     /**
      * The seed of the separate generator of the color charges with
@@ -219,16 +241,32 @@ class Init {
      */
     void shiftFieldsWithImpactParameter(Lattice *lat, Parameters *param);
     /**
-     * Draws collisions until one is accepted: each attempt samples the
-     * nuclei (sampleTA(), if \p resampleNuclei), the impact parameter and
-     * reaction-plane angle (CollisionGeometry::sampleImpactParameter()) and
-     * the wounded nucleons (CollisionGeometry::determineNpartAndNcoll());
-     * only an attempt with \f$N_{\text{part}} \ge 2\f$ (and the
-     * requested `useFixedNpart`) goes on to the color-charge densities
-     * (setColorChargeDensity(), if \p resampleNuclei) and the lattice
-     * criteria (CollisionGeometry::computeLatticeQuantities()). Every
-     * configuration thus enters with its probability to collide, as in a
-     * Monte Carlo Glauber sample.
+     * Draws a given number of trials for the inelastic cross section
+     * (`crossSectionMode 1`), with new nuclei for each, and records them in
+     * the log (setCrossSectionLog()). Only the first one prints its messages;
+     * after that, the progress is printed ten times.
+     * \param[in,out] lat Lattice to work on.
+     * \param[in,out] param Simulation parameters; `param->event` holds the
+     * last trial.
+     * \param[in] random Random-number source.
+     * \param[in] glauber Configured Glauber instance.
+     * \param[in] trials Number of trials.
+     */
+    void sampleTrials(
+        Lattice *lat, Parameters *param, Random *random, Glauber *glauber,
+        int trials);
+    /**
+     * Draws collisions until one is accepted (sampleTrial()): each attempt
+     * samples the nuclei (sampleTA(), if \p resampleNuclei), the impact
+     * parameter and reaction-plane angle
+     * (CollisionGeometry::sampleImpactParameter()) and the wounded nucleons
+     * (CollisionGeometry::determineNpartAndNcoll()); only an attempt with
+     * \f$N_{\text{part}} \ge 2\f$ (and the requested `useFixedNpart`) goes on
+     * to the color-charge densities (setColorChargeDensity(), if \p
+     * resampleNuclei) and the lattice criteria
+     * (CollisionGeometry::computeLatticeQuantities()). Every configuration thus
+     * enters with its probability to collide, as in a Monte Carlo Glauber
+     * sample.
      * \param[in,out] lat Lattice whose color-charge densities and
      * thicknesses are set (if \p resampleNuclei) and read.
      * \param[in,out] param Simulation parameters; `param->event` holds the
@@ -252,6 +290,24 @@ class Init {
         Lattice *lat, Parameters *param, Random *random, Glauber *glauber,
         bool resampleNuclei, int maxConfigurations = 100000,
         int maxLatticeRejections = 1000);
+    /**
+     * Draws one trial, i.e. one attempt of sampleCollision(), and records it
+     * in the log (setCrossSectionLog()), if there is one. A trial rejected by
+     * its nucleon positions has \f$T_{pp}\f$ and \f$Q_{s,\min}^2 S_T\f$ = 0,
+     * which are not computed for it.
+     * \param[in,out] lat Lattice whose color-charge densities and
+     * thicknesses are set (if \p resampleNuclei) and read.
+     * \param[in,out] param Simulation parameters; `param->event` holds the
+     * trial.
+     * \param[in,out] random Random-number source.
+     * \param[in] glauber Configured Glauber instance (only used if \p
+     * resampleNuclei).
+     * \param[in] resampleNuclei Whether to draw new nuclei.
+     * \return Whether the collision is accepted, and if not, why.
+     */
+    TrialResult sampleTrial(
+        Lattice *lat, Parameters *param, Random *random, Glauber *glauber,
+        bool resampleNuclei);
     /**
      * Samples this event's nucleon positions of both nuclei into
      * \c nucleusA_/\c nucleusB_ (NucleusSampler::sample()). Both nuclei
