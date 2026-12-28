@@ -197,6 +197,7 @@ void CollisionGeometry::computeLatticeQuantities(
 WoundedNucleons CollisionGeometry::determineNpartAndNcoll(
     Parameters *param, Random *random) {
     WoundedNucleons wounded;
+    param->event.collisionOffLattice = false;
     const double d2 = param->collision.sigmaNN * mbToFm2 / M_PI;  // in fm^2
     const double b = param->event.b;
     const double phiRP = param->event.phiRP;
@@ -262,6 +263,8 @@ WoundedNucleons CollisionGeometry::determineNpartAndNcoll(
                       << param->collision.useFixedNpart << "; resampling.";
             messager_.flush("info");
             param->event.success = 0;
+            // rejected for its Npart, not by the lattice
+            param->event.collisionOffLattice = false;
             wounded.accepted = false;
             return wounded;
         }
@@ -298,6 +301,12 @@ int CollisionGeometry::computeNcollList(
     const double G = 0.92;
     const double a = param->lattice.L / param->lattice.size;
     const NucleusShifts shifts = latticeShifts(b, phiRP, a);
+    // the cells are at -L/2, ..., L/2 - a
+    const double L = param->lattice.L;
+    auto onLattice = [L, a](double x, double y) {
+        return x >= -L / 2. && x <= L / 2. - a && y >= -L / 2.
+               && y <= L / 2. - a;
+    };
     for (int i = 0; i < A1; i++) {
         const double xA = nucleusA_.at(i).x + a * shifts.xA;
         const double yA = nucleusA_.at(i).y + a * shifts.yA;
@@ -323,6 +332,16 @@ int CollisionGeometry::computeNcollList(
                               << endl;
                 }
                 Ncoll++;
+                // The nuclei overlap around the middle of the pair. Their
+                // charges are set on the lattice before they are shifted, so
+                // this has to be on it with and without either shift.
+                const double x = (xA + xB) / 2.;
+                const double y = (yA + yB) / 2.;
+                if (!onLattice(x, y)
+                    || !onLattice(x - a * shifts.xA, y - a * shifts.yA)
+                    || !onLattice(x - a * shifts.xB, y - a * shifts.yB)) {
+                    param->event.collisionOffLattice = true;
+                }
                 nucleusB_.at(j).collided = 1;
                 nucleusA_.at(i).collided = 1;
             }

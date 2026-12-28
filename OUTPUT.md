@@ -324,19 +324,29 @@ impact parameter that was drawn. A new run overwrites both files.
   which is 0 if no trial or every trial was inelastic;
 - `trials` and `inelastic`, the numbers of all trials and of the accepted ones,
   over all MPI ranks; to combine runs, add them up;
+- `rejected_off_lattice`: how many of the rejected trials had two nucleons that
+  collided outside the lattice (the middle of the pair, in the collision or in
+  either nucleus centered on the lattice). A larger `L` could accept them, so
+  `sigma_inel_mb` can be too low, at most by about their share of the trials
+  times π(b_max² − b_min²); above 0, the run prints a warning;
 - `cross_section_mode`: `true` for a fixed number of trials
   (`crossSectionMode 1`), `false` for a normal run, whose events each end with
   an inelastic trial;
 - `b_min_fm` and `b_max_fm`: the cross section is only complete with b_min = 0
   and a b_max beyond which no collision is possible;
-- `projectile`, `target`, `sqrt_s_GeV`, `sigma_NN_mb` and `minimum_Qs2_ST`;
+- `projectile`, `target`, `sqrt_s_GeV` (`null` if the run does not use `sqrtS`,
+  i.e. with `useFluctuatingX 0` and `usePseudoRapidity 0`), `sigma_NN_mb` and
+  `minimum_Qs2_ST`;
 - `posterior_set` (−1 without a posterior file), `mpi_ranks` and `random_seed`
-  (the input parameter `seed`, or the seed drawn with `seed -1`).
+  (the input parameter `seed`, or the seed drawn with `seed -1`; `null` with
+  `useSeedList 1`, for which `usedParameters<id>.dat` has the seed of each
+  rank).
 
 It is not written if the trials do not give a cross section: with
-`sampleBFromLinearDistribution 0`, `useFixedNpart` > 0, or, without
-`crossSectionMode`, `posteriorSet -1`; nor if the run is stopped early, for
-which the trials file has the trials so far.
+`sampleBFromLinearDistribution 0`, `useFixedNpart` > 0, `useSmoothNucleus 1`,
+`nucleiToAverage` > 1, or, without `crossSectionMode`, `posteriorSet -1`; nor
+if the run is stopped early, for which the trials file has the trials so far.
+The file of an earlier run is deleted at the start.
 
 `crossSectionTrials<rank>.dat` (`writeCrossSectionTrials 1`, the default), one
 per MPI rank, has a header line and one line for each trial, in the order they

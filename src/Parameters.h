@@ -559,6 +559,10 @@ struct EventState {
     int Npart = 0;
     /// Number of binary nucleon-nucleon collisions.
     int Ncoll = 0;
+    /// Whether two nucleons collided where the lattice of the event or that
+    /// of one of the nuclei ends, so that their overlap is missing
+    /// (CollisionGeometry::computeNcollList()).
+    bool collisionOffLattice = false;
     /// \f$Q_{s,\min}^2 S_T\f$ summed over the whole lattice
     /// [dimensionless], the quantity \c minimumQs2ST cuts on.
     double Qs2minST = 0.;

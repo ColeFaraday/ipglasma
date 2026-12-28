@@ -16,14 +16,18 @@ struct TrialCounts {
     long long trials = 0;
     /// The inelastic ones, whose collision was accepted.
     long long inelastic = 0;
+    /// The rejected ones with nucleons that collided off the lattice
+    /// (EventState::collisionOffLattice), which a larger lattice could accept.
+    long long rejectedOffLattice = 0;
 };
 
 /**
  * Whether the trials of a run can give a cross section: they are Bernoulli
  * draws with the success probability
- * \f$\sigma / \pi (b_{\max}^2 - b_{\min}^2)\f$ only for sampled nuclei, with
- * \f$b\f$ from the linear distribution, without a fixed
- * \f$N_{\text{part}}\f$, and with the same parameters for all of them.
+ * \f$\sigma / \pi (b_{\max}^2 - b_{\min}^2)\f$ only for sampled nuclei, one
+ * projectile and one target made of nucleons, with \f$b\f$ from the linear
+ * distribution, without a fixed \f$N_{\text{part}}\f$, and with the same
+ * parameters for all of them.
  * \param[in] param The parameters.
  * \return The setting that prevents it, or "" if there is none.
  */
@@ -80,6 +84,8 @@ class CrossSectionLog {
   public:
     /**
      * Opens the trials file, if there is one, and writes its header line.
+     * Rank 0 deletes the `crossSection.json` of an earlier run, so that none
+     * is left if this run does not write it.
      * \param[in] rank MPI rank, in the file name.
      * \param[in] writeTrials Whether to write the trials file
      * (`writeCrossSectionTrials`).
@@ -88,7 +94,7 @@ class CrossSectionLog {
     /**
      * Counts one trial and appends it to the trials file.
      * \param[in] event The state of the trial: `eventId`, `b`, `success`,
-     * `Npart`, `Ncoll`, `Qs2minST` and `Tpp`.
+     * `Npart`, `Ncoll`, `Qs2minST`, `Tpp` and `collisionOffLattice`.
      */
     void recordTrial(const EventState &event);
     /**

@@ -646,11 +646,13 @@ void runCrossSectionMode(
 // adds up the trials of all ranks and writes crossSection.json on rank 0, if
 // they give a cross section
 void finishCrossSection(const Parameters &param, const TrialCounts &counts) {
-    long long rankCounts[2] = {counts.trials, counts.inelastic};
-    long long totals[2] = {counts.trials, counts.inelastic};
+    long long rankCounts[3] = {
+        counts.trials, counts.inelastic, counts.rejectedOffLattice};
+    long long totals[3] = {
+        counts.trials, counts.inelastic, counts.rejectedOffLattice};
 #ifndef DISABLEMPI
     MPI_Reduce(
-        rankCounts, totals, 2, MPI_LONG_LONG, MPI_SUM, 0, MPI_COMM_WORLD);
+        rankCounts, totals, 3, MPI_LONG_LONG, MPI_SUM, 0, MPI_COMM_WORLD);
 #else
     static_cast<void>(rankCounts);
 #endif
@@ -658,7 +660,22 @@ void finishCrossSection(const Parameters &param, const TrialCounts &counts) {
     TrialCounts all;
     all.trials = totals[0];
     all.inelastic = totals[1];
+    all.rejectedOffLattice = totals[2];
     PrettyOstream messager;
+    if (all.rejectedOffLattice > 0) {
+        messager
+            << "[main::finishCrossSection]: " << all.rejectedOffLattice
+            << " of " << all.trials
+            << " trials were rejected although nucleons collided, outside "
+               "the lattice: L = "
+            << param.lattice.L
+            << " fm may be too small for these nuclei. Peripheral collisions "
+               "can be missing, and the cross section too low by up to "
+            << 100. * static_cast<double>(all.rejectedOffLattice)
+                   / static_cast<double>(all.inelastic + all.rejectedOffLattice)
+            << "%; compare with a larger L.";
+        messager.flush("warning");
+    }
     messager << "[main::finishCrossSection]: " << all.inelastic << " of "
              << all.trials << " trials were inelastic";
     const string problem = crossSectionSetupProblem(param);

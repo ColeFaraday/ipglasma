@@ -58,16 +58,16 @@ struct Sampler {
     Glauber glauber;
     Random random;
 
-    Sampler(const std::string &nucleus, double bMin, double bMax, bool mode) {
+    // the lattice spacing is 0.5 fm for every L
+    Sampler(
+        const std::string &nucleus, double bMin, double bMax, bool mode,
+        int L = 16) {
         // the example input of the repository with some values replaced
         std::ifstream in(std::string(IPGLASMA_SOURCE_DIR) + "/input");
         const std::vector<std::pair<std::string, std::string>> values = {
-            {"projectile", nucleus},
-            {"target", nucleus},
-            {"size", "32"},
-            {"L", "16"},
-            {"bMin", std::to_string(bMin)},
-            {"bMax", std::to_string(bMax)},
+            {"projectile", nucleus},           {"target", nucleus},
+            {"size", std::to_string(2 * L)},   {"L", std::to_string(L)},
+            {"bMin", std::to_string(bMin)},    {"bMax", std::to_string(bMax)},
             {"runEvolution", mode ? "0" : "1"}};
         const std::string name = "ipglasma_test_cross_section_input";
         std::ofstream out(name);
@@ -176,6 +176,14 @@ TEST_CASE("crossSectionSetupProblem names the setting that prevents it") {
             crossSectionSetupProblem(param).find("readInitialWilsonLines 2")
             == 0);
     }
+    SUBCASE("smooth nuclei") {
+        param.nucleus.useSmoothNucleus = true;
+        CHECK(crossSectionSetupProblem(param).find("useSmoothNucleus 1") == 0);
+    }
+    SUBCASE("averaged nuclei") {
+        param.collision.nucleiToAverage = 2;
+        CHECK(crossSectionSetupProblem(param).find("nucleiToAverage 2") == 0);
+    }
     SUBCASE("uniform b") {
         param.collision.sampleBFromLinearDistribution = false;
         CHECK(
@@ -283,6 +291,61 @@ TEST_CASE("CrossSectionLog counts the trials and writes them if asked to") {
     removeFiles();
 }
 
+TEST_CASE("CrossSectionLog counts the trials rejected off the lattice") {
+    removeFiles();
+    CrossSectionLog log(0, false);
+    EventState event;
+    log.recordTrial(event);
+    event.collisionOffLattice = true;
+    log.recordTrial(event);
+    // an accepted collision is counted anyway
+    event.success = 1;
+    log.recordTrial(event);
+    CHECK(log.counts().trials == 3);
+    CHECK(log.counts().inelastic == 1);
+    CHECK(log.counts().rejectedOffLattice == 1);
+}
+
+TEST_CASE("CrossSectionLog deletes the crossSection.json of an earlier run") {
+    removeFiles();
+    std::ofstream("crossSection.json") << "{}\n";
+    // only rank 0 writes the file
+    {
+        CrossSectionLog log(1, false);
+    }
+    CHECK(fileExists("crossSection.json"));
+    {
+        CrossSectionLog log(0, false);
+    }
+    CHECK_FALSE(fileExists("crossSection.json"));
+    removeFiles();
+}
+
+TEST_CASE("writeCrossSectionFile writes null for an unused sqrtS and seed") {
+    removeFiles();
+    Parameters param;
+    param.collision.bMax = 4.;
+    param.random.seed = 11;
+    TrialCounts counts;
+    counts.trials = 1;
+    auto written = [&]() {
+        writeCrossSectionFile(param, counts);
+        std::ifstream in("crossSection.json");
+        std::stringstream text;
+        text << in.rdbuf();
+        return text.str();
+    };
+    std::string json = written();
+    CHECK(json.find("\"sqrt_s_GeV\": null,") != std::string::npos);
+    CHECK(json.find("\"random_seed\": 11\n") != std::string::npos);
+    param.collision.sqrtS = 5020.;
+    param.random.useSeedList = true;
+    json = written();
+    CHECK(json.find("\"sqrt_s_GeV\": 5020,") != std::string::npos);
+    CHECK(json.find("\"random_seed\": null\n") != std::string::npos);
+    removeFiles();
+}
+
 TEST_CASE("writeCrossSectionFile writes the counts and the estimate") {
     removeFiles();
     Parameters param;
@@ -294,6 +357,7 @@ TEST_CASE("writeCrossSectionFile writes the counts and the estimate") {
     TrialCounts counts;
     counts.trials = 4;
     counts.inelastic = 2;
+    counts.rejectedOffLattice = 1;
     writeCrossSectionFile(param, counts);
     std::ifstream in("crossSection.json");
     std::stringstream text;
@@ -302,6 +366,7 @@ TEST_CASE("writeCrossSectionFile writes the counts and the estimate") {
     CHECK(json.find("{") == 0);
     CHECK(json.find("\"trials\": 4,") != std::string::npos);
     CHECK(json.find("\"inelastic\": 2,") != std::string::npos);
+    CHECK(json.find("\"rejected_off_lattice\": 1,") != std::string::npos);
     CHECK(json.find("\"cross_section_mode\": true,") != std::string::npos);
     CHECK(json.find("\"target\": \"Pb\",") != std::string::npos);
     const std::string key = "\"sigma_inel_mb\": ";
@@ -353,6 +418,23 @@ TEST_CASE(
     CHECK(unwounded > 0);
     for (const char *name : kEventFiles) CHECK_FALSE(fileExists(name));
     removeFiles();
+}
+
+TEST_CASE("Init::sampleTrials notices a lattice too small for the nuclei") {
+    removeFiles();
+    auto sample = [](int L) {
+        Sampler sampler("O", 0., 12., /*mode=*/true, L);
+        CrossSectionLog log(0, false);
+        sampler.sampleTrials(200, &log);
+        return log.counts();
+    };
+    const TrialCounts large = sample(24);
+    const TrialCounts small = sample(6);
+    CHECK(large.rejectedOffLattice == 0);
+    // the same trials, of which the small lattice loses peripheral ones
+    CHECK(small.rejectedOffLattice > 0);
+    CHECK(small.inelastic < large.inelastic);
+    CHECK(small.inelastic + small.rejectedOffLattice >= large.inelastic);
 }
 
 TEST_CASE("crossSectionMode draws the same trials as a normal run") {
