@@ -12,6 +12,7 @@
 #include <exception>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <string>
@@ -21,6 +22,7 @@
 #include "mpi.h"
 #endif
 
+#include "CrossSection.h"
 #include "Evolution.h"
 #include "ForwardLightCone.h"
 #include "GluonMultiplicity.h"
@@ -59,6 +61,11 @@ using std::stringstream;
 bool readInput(Parameters *param, int argc, char *argv[], int rank);
 void display_logo();
 void writeparams(Parameters *param);
+void writeRandomSeed(const Parameters &param);
+void initializeGlauber(Glauber *glauber, const Parameters &param);
+void runCrossSectionMode(
+    Parameters *param, Random *random, CrossSectionLog *log);
+void finishCrossSection(const Parameters &param, const TrialCounts &counts);
 
 // set by CMake from the project version (src/CMakeLists.txt)
 #ifndef IPGLASMA_VERSION
@@ -275,8 +282,30 @@ int main(int argc, char *argv[]) {
         exit(1);
     }
 
-    // event loop starts ...
-    for (int iev = 0; iev < nev; iev++) {
+    // a run that samples collisions of nuclei counts its trials, which give
+    // the inelastic cross section
+    const bool crossSectionMode = param->collision.crossSectionMode;
+    std::unique_ptr<CrossSectionLog> crossSectionLog;
+    if (crossSectionMode
+        || (param->collision.useNucleus && param->evolution.runEvolution
+            && param->wilsonLines.readInitialWilsonLines == 0)) {
+        crossSectionLog = std::make_unique<CrossSectionLog>(
+            rank, param->output.writeCrossSectionTrials);
+    }
+    if (crossSectionMode) {
+        if (argc == 3 && rank == 0) {
+            messager << "[main::main]: crossSectionMode 1 samples "
+                        "crossSectionTrials "
+                     << param->collision.crossSectionTrials
+                     << " trials; the number of events on the command line ("
+                     << nev << ") is not used.";
+            messager.flush("warning");
+        }
+        runCrossSectionMode(param, random, crossSectionLog.get());
+    }
+
+    // event loop starts ... (the cross-section mode has no events)
+    for (int iev = 0; iev < nev && !crossSectionMode; iev++) {
         param->colorCharge.QsMuRatio = inputQsMuRatio;
         const int profiler_event_id = rank + iev * size;
         ipg::Profiler::instance().beginEvent(profiler_event_id);
@@ -311,17 +340,11 @@ int main(int argc, char *argv[]) {
         nn[0] = param->lattice.size;
         nn[1] = param->lattice.size;
 
-        stringstream strup_name;
-        strup_name << "usedParameters" << param->event.eventId << ".dat";
-        string up_name;
-        up_name = strup_name.str();
-        ofstream fout1(up_name.c_str(), std::ios::app);
-        fout1 << "# Random seed used on rank " << rank << ": "
-              << param->run.randomSeed << endl;
-        fout1.close();
+        writeRandomSeed(*param);
 
         // initialize init object
         Init init(nn);
+        init.setCrossSectionLog(crossSectionLog.get());
 
         // initialize group
         Group group;
@@ -333,15 +356,7 @@ int main(int argc, char *argv[]) {
         Glauber glauber;
         {
             IPG_PROFILE_SCOPE("glauber.initialize");
-            glauber.initGlauber(
-                param->collision.sigmaNN, param->collision.target,
-                param->collision.projectile, param->event.b,
-                param->nucleus.useInputWSParams, param->nucleus.radiusWS,
-                param->nucleus.diffusenessWS, param->nucleus.beta2,
-                param->nucleus.beta3, param->nucleus.beta4,
-                param->nucleus.gamma, param->nucleus.forceDMin,
-                param->nucleus.dMin, param->nucleus.deltaRnp,
-                param->nucleus.deltaAnp, 100);
+            initializeGlauber(&glauber, *param);
         }
 
         // initialize evolution object
@@ -450,6 +465,10 @@ int main(int argc, char *argv[]) {
     }
     ipg::Profiler::instance().endEvent();
 #endif
+
+    if (crossSectionLog) {
+        finishCrossSection(*param, crossSectionLog->counts());
+    }
 
     if (h5Flag == 1 && rank == 0) {
         int status = 0;
@@ -576,6 +595,93 @@ bool readInput(Parameters *param, int argc, char *argv[], int rank) {
         return false;
     }
     return true;
+}
+
+void initializeGlauber(Glauber *glauber, const Parameters &param) {
+    glauber->initGlauber(
+        param.collision.sigmaNN, param.collision.target,
+        param.collision.projectile, param.event.b,
+        param.nucleus.useInputWSParams, param.nucleus.radiusWS,
+        param.nucleus.diffusenessWS, param.nucleus.beta2, param.nucleus.beta3,
+        param.nucleus.beta4, param.nucleus.gamma, param.nucleus.forceDMin,
+        param.nucleus.dMin, param.nucleus.deltaRnp, param.nucleus.deltaAnp,
+        100);
+}
+
+// crossSectionMode 1: samples this rank's share of the crossSectionTrials
+void runCrossSectionMode(
+    Parameters *param, Random *random, CrossSectionLog *log) {
+    const int rank = param->run.MPIRank;
+    ipg::Profiler::instance().beginEvent(rank);
+    if (param->posterior.used()) {
+        // one parameter set for the whole run, so that all trials have the
+        // same cross section; rank 0 draws it with posteriorSet -1
+        int posteriorSet = param->posterior.set;
+        if (posteriorSet == -1) {
+            if (rank == 0) posteriorSet = param->drawPosteriorSet(*random);
+#ifndef DISABLEMPI
+            MPI_Bcast(&posteriorSet, 1, MPI_INT, 0, MPI_COMM_WORLD);
+#endif
+        }
+        param->applyPosteriorSet(posteriorSet);
+    }
+    param->event.eventId = rank;
+    writeparams(param);
+    writeRandomSeed(*param);
+
+    const int N = param->lattice.size;
+    int nn[2] = {N, N};
+    Init init(nn);
+    init.setCrossSectionLog(log);
+    Glauber glauber;
+    initializeGlauber(&glauber, *param);
+    Lattice lat(param, N, latticeBoundary(*param));
+    init.sampleTrials(
+        &lat, param, random, &glauber,
+        trialsOfRank(
+            param->collision.crossSectionTrials, rank, param->run.MPISize));
+    ipg::Profiler::instance().endEvent();
+}
+
+// adds up the trials of all ranks and writes crossSection.json on rank 0, if
+// they give a cross section
+void finishCrossSection(const Parameters &param, const TrialCounts &counts) {
+    long long rankCounts[2] = {counts.trials, counts.inelastic};
+    long long totals[2] = {counts.trials, counts.inelastic};
+#ifndef DISABLEMPI
+    MPI_Reduce(
+        rankCounts, totals, 2, MPI_LONG_LONG, MPI_SUM, 0, MPI_COMM_WORLD);
+#else
+    static_cast<void>(rankCounts);
+#endif
+    if (param.run.MPIRank != 0 || totals[0] == 0) return;
+    TrialCounts all;
+    all.trials = totals[0];
+    all.inelastic = totals[1];
+    PrettyOstream messager;
+    messager << "[main::finishCrossSection]: " << all.inelastic << " of "
+             << all.trials << " trials were inelastic";
+    const string problem = crossSectionSetupProblem(param);
+    if (problem.empty()) {
+        writeCrossSectionFile(param, all);
+        const CrossSectionEstimate estimate = estimateCrossSection(
+            all, param.collision.bMin, param.collision.bMax);
+        messager << ": sigma_inel = " << estimate.sigmaMb << " +- "
+                 << estimate.errorMb << " mb.";
+    } else {
+        messager << "; they do not give a cross section with " << problem
+                 << ", so crossSection.json is not written.";
+    }
+    messager.flush("info");
+}
+
+// appends the seed of this rank to the event's usedParameters file
+void writeRandomSeed(const Parameters &param) {
+    ofstream out(
+        "usedParameters" + std::to_string(param.event.eventId) + ".dat",
+        std::ios::app);
+    out << "# Random seed used on rank " << param.run.MPIRank << ": "
+        << param.run.randomSeed << endl;
 }
 
 void writeparams(Parameters *param) {

@@ -73,6 +73,8 @@ files themselves.
 | `initialWilsonLines<id>.ipgw` | Initial Wilson lines snapshot | `writeWilsonLineSnapshot 1`, color charges sampled | binary with JSON header |
 | `NpartList<id>.dat`, `NcollList<id>.dat` | Participants and binary collisions | `runEvolution 1`, `useNucleus 1`, `useSmoothNucleus 0`, `writeNpartList 1`, `writeNcollList 1` | text |
 | `NgluonEstimators<id>.dat` | Gluon number estimators | `runEvolution 1`, `useNucleus 1`, `writeNgluonEstimators 1` | text |
+| `crossSectionTrials<rank>.dat` | Cross section | `runEvolution 1` or `crossSectionMode 1`, `useNucleus 1`, `readInitialWilsonLines 0`, `writeCrossSectionTrials 1` | text |
+| `crossSection.json` | Cross section | as above with any `writeCrossSectionTrials`, if the trials give a cross section | JSON |
 | `Tmunu-t<tau>-<id>.ipgt` / `.dat` | Energy-momentum tensor | `runEvolution 1`, `writeTmunu 1` | binary or text |
 | `epsilon-u-Hydro-t<tau>-<id>.dat`, `epsilon-u-Hydro-TauHydro-<id>.dat` | Hydro initial conditions | `runEvolution 1`, `writeHydro 1` | text |
 | `Jazma-Hydro-t<tau>-<id>.dat` | Jazma energy density | `runEvolution 1`, `writeJazma 1` | text |
@@ -84,6 +86,10 @@ files themselves.
 | `ipglasma_fftw_wisdom.dat` | Diagnostic files | built with `-DIPGLASMA_DETERMINISTIC_FFT=ON` | FFTW wisdom |
 | `ipglasma_profile_rank<rank>.tsv`, `ipglasma_fingerprint_rank<rank>.tsv` | Diagnostic files | environment variables | tab-separated text |
 
+With `crossSectionMode 1` there are no events; only the two cross-section
+files, `usedParameters<rank>.dat` of each MPI rank (without a collision
+geometry) and, if switched on, the profile file are written.
+
 ## Order within an event
 
 1. `usedParameters<id>.dat`: the input parameters and the random seed.
@@ -94,7 +100,8 @@ files themselves.
    wounded nucleons (N_part ≥ 2, and `useFixedNpart` if set) and an overlap
    region, its collision geometry is appended to `usedParameters<id>.dat` if
    it is accepted, then `NgluonEstimators<id>.dat`. Each try overwrites the
-   files of the previous one.
+   files of the previous one. For sampled nuclei, each try adds a line to
+   `crossSectionTrials<rank>.dat` (`writeCrossSectionTrials 1`).
 3. With sampled color charges, after the Wilson lines are built:
    1. `initialWilsonLines<id>.ipgw` (`writeWilsonLineSnapshot 1`);
    2. the initial Wilson lines (`writeWilsonLines` > 0, and without JIMWLK or
@@ -122,6 +129,7 @@ files themselves.
    these are merged into `RESULTS.h5`.
 8. The fingerprint row (`IPGLASMA_FINGERPRINT`) and, at the end of the
    event, the profile rows (`IPGLASMA_PROFILE`).
+9. At the end of the run, `crossSection.json`.
 
 ## usedParameters
 
@@ -299,6 +307,54 @@ line of four numbers:
 
 Q_s(min/avg/max) is the smaller, average or larger of the two nuclei's Q_s
 in a cell, and S_T is the area. All four values are dimensionless.
+
+## Cross section
+
+`crossSection.json` (`writeCrossSectionFile()`) and
+`crossSectionTrials<rank>.dat` (`CrossSectionLog`), for every run that samples
+collisions of nuclei (`useNucleus 1`, `readInitialWilsonLines 0`, and
+`runEvolution 1` or `crossSectionMode 1`). A trial is one pair of nuclei and
+impact parameter that was drawn. A new run overwrites both files.
+
+`crossSection.json`, one per run, written at its end, is a JSON object with:
+
+- `format` (`ipglasma-cross-section`) and `version`;
+- `sigma_inel_mb` and its statistical error `sigma_inel_error_mb`:
+  σ_inel = π(b_max² − b_min²) · `inelastic`/`trials` with the binomial error,
+  which is 0 if no trial or every trial was inelastic;
+- `trials` and `inelastic`, the numbers of all trials and of the accepted ones,
+  over all MPI ranks; to combine runs, add them up;
+- `cross_section_mode`: `true` for a fixed number of trials
+  (`crossSectionMode 1`), `false` for a normal run, whose events each end with
+  an inelastic trial;
+- `b_min_fm` and `b_max_fm`: the cross section is only complete with b_min = 0
+  and a b_max beyond which no collision is possible;
+- `projectile`, `target`, `sqrt_s_GeV`, `sigma_NN_mb` and `minimum_Qs2_ST`;
+- `posterior_set` (−1 without a posterior file), `mpi_ranks` and `random_seed`
+  (the input parameter `seed`, or the seed drawn with `seed -1`).
+
+It is not written if the trials do not give a cross section: with
+`sampleBFromLinearDistribution 0`, `useFixedNpart` > 0, or, without
+`crossSectionMode`, `posteriorSet -1`; nor if the run is stopped early, for
+which the trials file has the trials so far.
+
+`crossSectionTrials<rank>.dat` (`writeCrossSectionTrials 1`, the default), one
+per MPI rank, has a header line and one line for each trial, in the order they
+were drawn:
+
+| Column | Name | Content |
+|---|---|---|
+| 1 | `eventId` | event id; the rank with `crossSectionMode 1` |
+| 2 | `trial` | number of the trial within the event, from 1 |
+| 3 | `b` | impact parameter [fm], of the lattice vector separating the nuclei |
+| 4 | `inelastic` | 1 if the collision was accepted (which ends the event in a normal run), otherwise 0 |
+| 5 | `Npart` | N_part; always 2 in p+p |
+| 6 | `Ncoll` | N_coll; can be 0 in an accepted p+p collision, where the protons always count as collided |
+| 7 | `Qs2minST` | Q_s,min² S_T over the whole lattice, dimensionless (what `minimumQs2ST` cuts on) |
+| 8 | `Tpp` | T_pp = ∫d²x T_A T_B [fm⁻²] |
+
+Columns 7 and 8 are 0 for a trial rejected by its nucleon positions (N_part < 2,
+or not `useFixedNpart`), for which they are not computed.
 
 ## Energy-momentum tensor
 

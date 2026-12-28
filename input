@@ -97,6 +97,7 @@ outputTimes none
 writeWilsonLineSnapshot 0
 writeNpartList 1
 writeNcollList 1
+writeCrossSectionTrials 1
 writeNgluonEstimators 1
 readInitialWilsonLines 0
 readWilsonLinesX 0

@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "CrossSection.h"
 #include "Instrumentation.h"
 #include "NucleonModel.h"
 #include "PhysConst.h"
@@ -635,22 +636,67 @@ void Init::setV(Lattice *lat, Parameters *param, Random *random) {
     messager_.flush("info");
 }
 
+Init::TrialResult Init::sampleTrial(
+    Lattice *lat, Parameters *param, Random *random, Glauber *glauber,
+    bool resampleNuclei) {
+    param->event.success = 0;
+    // not computed for a trial rejected before the lattice work
+    param->event.Tpp = 0.;
+    param->event.Qs2minST = 0.;
+    if (resampleNuclei) sampleTA(param, random, glauber);
+    collisionGeometry_.sampleImpactParameter(param, random);
+    // the wounded nucleons only need the nucleon positions: reject
+    // configurations without a collision before the lattice work
+    const WoundedNucleons wounded =
+        collisionGeometry_.determineNpartAndNcoll(param, random);
+    TrialResult result = TrialResult::NoWoundedNucleons;
+    if (wounded.accepted && wounded.Npart >= 2) {
+        if (resampleNuclei) setColorChargeDensity(lat, param, random, glauber);
+        collisionGeometry_.computeLatticeQuantities(lat, param, wounded);
+        result = param->event.success ? TrialResult::Accepted
+                                      : TrialResult::RejectedOnLattice;
+    }
+    if (crossSectionLog_) crossSectionLog_->recordTrial(param->event);
+    return result;
+}
+
+void Init::sampleTrials(
+    Lattice *lat, Parameters *param, Random *random, Glauber *glauber,
+    int trials) {
+    random_ptr_ = random;
+    readQsTable(param->colorCharge.nucleusQsTableFileName);
+    if (param->nucleus.nucleonPositionsFromFile) {
+        nucleusSampler_.readConfigurations(param, glauber, random);
+    }
+    int accepted = 0;
+    int nextReport = 1;  // in tenths of the trials
+    for (int trial = 1; trial <= trials; trial++) {
+        // the messages of the first trial show the setup
+        PrettyOstream::showInfo(trial == 1);
+        if (sampleTrial(lat, param, random, glauber, /*resampleNuclei=*/true)
+            == TrialResult::Accepted) {
+            accepted++;
+        }
+        PrettyOstream::showInfo(true);
+        if (10LL * trial >= static_cast<long long>(nextReport) * trials) {
+            messager_ << "[Init::sampleTrials]: " << trial << " of " << trials
+                      << " trials, " << accepted << " inelastic.";
+            messager_.flush("info");
+            while (10LL * trial >= static_cast<long long>(nextReport) * trials)
+                nextReport++;
+        }
+    }
+}
+
 bool Init::sampleCollision(
     Lattice *lat, Parameters *param, Random *random, Glauber *glauber,
     bool resampleNuclei, int maxConfigurations, int maxLatticeRejections) {
     int latticeRejections = 0;
     for (int attempt = 1; attempt <= maxConfigurations; attempt++) {
-        param->event.success = 0;
-        if (resampleNuclei) sampleTA(param, random, glauber);
-        collisionGeometry_.sampleImpactParameter(param, random);
-        // the wounded nucleons only need the nucleon positions: reject
-        // configurations without a collision before the lattice work
-        const WoundedNucleons wounded =
-            collisionGeometry_.determineNpartAndNcoll(param, random);
-        if (!wounded.accepted || wounded.Npart < 2) continue;
-        if (resampleNuclei) setColorChargeDensity(lat, param, random, glauber);
-        collisionGeometry_.computeLatticeQuantities(lat, param, wounded);
-        if (param->event.success) {
+        const TrialResult result =
+            sampleTrial(lat, param, random, glauber, resampleNuclei);
+        if (result == TrialResult::NoWoundedNucleons) continue;
+        if (result == TrialResult::Accepted) {
             messager_ << "[Init::sampleCollision]: collision accepted after "
                       << attempt << " attempts.";
             messager_.flush("info");

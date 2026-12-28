@@ -15,6 +15,7 @@ set (IPGLASMA_LIB_SOURCES
     NuclearQsTable.cpp
     NucleusSampler.cpp
     CollisionGeometry.cpp
+    CrossSection.cpp
     JIMWLK.cpp
     Random.cpp
     Group.cpp

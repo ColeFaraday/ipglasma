@@ -158,9 +158,11 @@ class CollisionGeometry {
         Lattice *lat, Parameters *param, const WoundedNucleons &wounded);
     /**
      * Determines \f$N_{\text{part}}\f$/\f$N_{\text{coll}}\f$ from the
-     * nucleon positions, writes `NcollList*.dat`/`NpartList*.dat` (with
+     * nucleon positions, writes `NcollList*.dat`/`NpartList*.dat` (not with
+     * `param->collision.crossSectionMode`; with
      * `param->output.writeNcollList`/`writeNpartList`, not with
-     * `param->nucleus.useSmoothNucleus`), and sets `param->event.Npart`.
+     * `param->nucleus.useSmoothNucleus`), and sets `param->event.Npart`
+     * and `Ncoll`.
      * The file is described in \ref md_OUTPUT "OUTPUT.md".
      * \param[in,out] param Simulation parameters.
      * \param[in,out] random Random-number source (Gaussian wounding).
@@ -246,9 +248,9 @@ class CollisionGeometry {
     /**
      * Appends this event's collision geometry to `usedParameters<id>.dat`
      * as comment lines (called only when computeQuantities() marks the
-     * event a success), and with read Wilson lines the `QsMuRatio` taken
-     * from their geometry files.
-     * The file is described in \ref md_OUTPUT "OUTPUT.md".
+     * event a success, without `crossSectionMode`), and with read Wilson lines
+     * the `QsMuRatio` taken from their geometry files. The file is described in
+     * \ref md_OUTPUT "OUTPUT.md".
      * \param[in] param Simulation parameters.
      * \param[in] phiRP Reaction-plane angle [rad].
      * \param[in] Npart Number of participants.

@@ -10,6 +10,7 @@
 #include <sys/time.h>
 
 #include <algorithm>
+#include <atomic>
 #include <iomanip>
 #include <iostream>
 #include <mutex>
@@ -26,6 +27,7 @@ namespace {
 /// written as several separate `operator<<` calls, which could
 /// otherwise interleave with another thread's message.
 std::mutex ttyMutex;
+std::atomic<bool> infoShown {true};
 }  // namespace
 
 PrettyOstream::PrettyOstream() {}
@@ -49,7 +51,10 @@ void PrettyOstream::flush(string type) {
 }
 
 //! This function output information message
+void PrettyOstream::showInfo(bool on) { infoShown = on; }
+
 void PrettyOstream::info(string message) {
+    if (!infoShown) return;
     std::lock_guard<std::mutex> lock(ttyMutex);
     cout << "[Info] " << getMemoryUsage() << " " << message << endl;
 }
